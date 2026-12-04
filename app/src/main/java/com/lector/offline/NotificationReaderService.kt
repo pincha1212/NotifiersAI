@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -27,6 +26,10 @@ data class ReadNotification(
 object NotificationReaderStore {
     private const val PREFS_NAME = "lector_offline_prefs"
     private const val KEY_READING_ENABLED = "reading_enabled"
+    private const val KEY_SPEECH_RATE = "voice_speech_rate"
+    private const val KEY_PITCH = "voice_pitch"
+    private const val KEY_NATURAL_PHRASING = "voice_natural_phrasing"
+    private const val KEY_SELECTED_VOICE = "voice_selected_name"
     private const val MAX_HISTORY_SIZE = 10
 
     private val _history = MutableStateFlow<List<ReadNotification>>(emptyList())
@@ -38,9 +41,18 @@ object NotificationReaderStore {
     private val _isListenerConnected = MutableStateFlow(false)
     val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
 
+    private val _voiceSettings = MutableStateFlow(VoiceSettings())
+    val voiceSettings: StateFlow<VoiceSettings> = _voiceSettings.asStateFlow()
+
     fun syncPreferences(context: Context) {
-        val enabled = isReadingEnabledPersisted(context)
-        _isReadingEnabled.value = enabled
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        _isReadingEnabled.value = prefs.getBoolean(KEY_READING_ENABLED, true)
+        _voiceSettings.value = VoiceSettings(
+            speechRate = prefs.getFloat(KEY_SPEECH_RATE, VoiceSettings.DEFAULT_SPEECH_RATE),
+            pitch = prefs.getFloat(KEY_PITCH, VoiceSettings.DEFAULT_PITCH),
+            naturalPhrasing = prefs.getBoolean(KEY_NATURAL_PHRASING, true),
+            selectedVoiceName = prefs.getString(KEY_SELECTED_VOICE, null)
+        )
     }
 
     fun isReadingEnabledPersisted(context: Context): Boolean {
@@ -48,10 +60,49 @@ object NotificationReaderStore {
         return prefs.getBoolean(KEY_READING_ENABLED, true)
     }
 
+    fun getVoiceSettingsPersisted(context: Context): VoiceSettings {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return VoiceSettings(
+            speechRate = prefs.getFloat(KEY_SPEECH_RATE, VoiceSettings.DEFAULT_SPEECH_RATE),
+            pitch = prefs.getFloat(KEY_PITCH, VoiceSettings.DEFAULT_PITCH),
+            naturalPhrasing = prefs.getBoolean(KEY_NATURAL_PHRASING, true),
+            selectedVoiceName = prefs.getString(KEY_SELECTED_VOICE, null)
+        )
+    }
+
     fun setReadingEnabled(context: Context, enabled: Boolean) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_READING_ENABLED, enabled).apply()
         _isReadingEnabled.value = enabled
+    }
+
+    fun setSpeechRate(context: Context, rate: Float) {
+        val clamped = rate.coerceIn(0.70f, 1.35f)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putFloat(KEY_SPEECH_RATE, clamped).apply()
+        _voiceSettings.update { it.copy(speechRate = clamped) }
+    }
+
+    fun setPitch(context: Context, pitch: Float) {
+        val clamped = pitch.coerceIn(0.80f, 1.20f)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putFloat(KEY_PITCH, clamped).apply()
+        _voiceSettings.update { it.copy(pitch = clamped) }
+    }
+
+    fun setNaturalPhrasing(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_NATURAL_PHRASING, enabled).apply()
+        _voiceSettings.update { it.copy(naturalPhrasing = enabled) }
+    }
+
+    fun setSelectedVoiceName(context: Context, voiceName: String?) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            if (voiceName == null) remove(KEY_SELECTED_VOICE)
+            else putString(KEY_SELECTED_VOICE, voiceName)
+        }.apply()
+        _voiceSettings.update { it.copy(selectedVoiceName = voiceName) }
     }
 
     fun setListenerConnected(connected: Boolean) {
@@ -73,11 +124,13 @@ class NotificationReaderService : NotificationListenerService(), TextToSpeech.On
 
     private var textToSpeech: TextToSpeech? = null
     private var isTtsReady = false
-    private val pendingUtterances = mutableListOf<String>()
+    private val pendingSegments = mutableListOf<List<SpeechSegment>>()
     private val utteranceCounter = AtomicLong(0L)
 
     private var lastSignature: String? = null
     private var lastPostedAtMillis: Long = 0L
+    private var lastAppPackage: String? = null
+    private var lastAppSpokenAtMillis: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -99,20 +152,14 @@ class NotificationReaderService : NotificationListenerService(), TextToSpeech.On
     override fun onInit(status: Int) {
         val engine = textToSpeech ?: return
         if (status == TextToSpeech.SUCCESS) {
-            @Suppress("DEPRECATION")
-            val spanishLocale = Locale("es", "ES")
-            val langResult = engine.setLanguage(spanishLocale)
-            if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-                langResult == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                engine.setLanguage(Locale.getDefault())
-            }
+            val settings = NotificationReaderStore.getVoiceSettingsPersisted(applicationContext)
+            SpeechHumanizer.applyBestVoiceAndProsody(engine, settings)
             isTtsReady = true
-            flushPendingUtterances()
+            flushPendingSegments()
         } else {
             isTtsReady = false
-            synchronized(pendingUtterances) {
-                pendingUtterances.clear()
+            synchronized(pendingSegments) {
+                pendingSegments.clear()
             }
         }
     }
@@ -163,6 +210,11 @@ class NotificationReaderService : NotificationListenerService(), TextToSpeech.On
         lastSignature = signature
         lastPostedAtMillis = now
 
+        val isFollowUp = sbn.packageName == lastAppPackage &&
+            (now - lastAppSpokenAtMillis) < FOLLOW_UP_WINDOW_MS
+        lastAppPackage = sbn.packageName
+        lastAppSpokenAtMillis = now
+
         val appName = resolveAppName(sbn.packageName)
 
         NotificationReaderStore.recordNotification(
@@ -176,8 +228,15 @@ class NotificationReaderService : NotificationListenerService(), TextToSpeech.On
             )
         )
 
-        val spokenText = buildSpokenMessage(appName = appName, title = title, body = bodyText)
-        enqueueSpeech(spokenText)
+        val settings = NotificationReaderStore.getVoiceSettingsPersisted(applicationContext)
+        val segments = SpeechHumanizer.buildNaturalSegments(
+            appName = appName,
+            title = title,
+            body = bodyText,
+            naturalPhrasing = settings.naturalPhrasing,
+            isFollowUpFromSameApp = isFollowUp
+        )
+        enqueueSegments(segments)
     }
 
     private fun resolveAppName(targetPackage: String): String {
@@ -197,47 +256,51 @@ class NotificationReaderService : NotificationListenerService(), TextToSpeech.On
         }
     }
 
-    private fun buildSpokenMessage(appName: String, title: String, body: String): String {
-        return buildString {
-            append("Notificación de ")
-            append(appName)
-            if (title.isNotBlank() && !title.equals(appName, ignoreCase = true)) {
-                append(". ")
-                append(title)
-            }
-            append(". ")
-            append(body)
-        }
-    }
-
-    private fun enqueueSpeech(message: String) {
+    private fun enqueueSegments(segments: List<SpeechSegment>) {
         if (!isTtsReady) {
-            synchronized(pendingUtterances) {
-                pendingUtterances.add(message)
+            synchronized(pendingSegments) {
+                pendingSegments.add(segments)
             }
             return
         }
-        speakWithQueueAdd(message)
+        speakSegmentsWithQueueAdd(segments)
     }
 
-    private fun flushPendingUtterances() {
-        val itemsToSpeak: List<String>
-        synchronized(pendingUtterances) {
-            itemsToSpeak = pendingUtterances.toList()
-            pendingUtterances.clear()
+    private fun flushPendingSegments() {
+        val queued: List<List<SpeechSegment>>
+        synchronized(pendingSegments) {
+            queued = pendingSegments.toList()
+            pendingSegments.clear()
         }
-        itemsToSpeak.forEach { speakWithQueueAdd(it) }
+        queued.forEach { speakSegmentsWithQueueAdd(it) }
     }
 
-    private fun speakWithQueueAdd(message: String) {
-        val utteranceId = "lector_notif_${utteranceCounter.incrementAndGet()}"
-        textToSpeech?.speak(message, TextToSpeech.QUEUE_ADD, null, utteranceId)
+    private fun speakSegmentsWithQueueAdd(segments: List<SpeechSegment>) {
+        val engine = textToSpeech ?: return
+        val settings = NotificationReaderStore.getVoiceSettingsPersisted(applicationContext)
+        SpeechHumanizer.applyBestVoiceAndProsody(engine, settings)
+
+        segments.forEach { segment ->
+            val utteranceId = "lector_notif_${utteranceCounter.incrementAndGet()}"
+            when (segment) {
+                is SpeechSegment.Spoken -> {
+                    engine.speak(segment.text, TextToSpeech.QUEUE_ADD, null, utteranceId)
+                }
+                is SpeechSegment.Pause -> {
+                    engine.playSilentUtterance(
+                        segment.durationMillis,
+                        TextToSpeech.QUEUE_ADD,
+                        utteranceId
+                    )
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
         NotificationReaderStore.setListenerConnected(false)
-        synchronized(pendingUtterances) {
-            pendingUtterances.clear()
+        synchronized(pendingSegments) {
+            pendingSegments.clear()
         }
         textToSpeech?.stop()
         textToSpeech?.shutdown()
@@ -248,5 +311,6 @@ class NotificationReaderService : NotificationListenerService(), TextToSpeech.On
 
     companion object {
         private const val DUPLICATE_WINDOW_MS = 2000L
+        private const val FOLLOW_UP_WINDOW_MS = 25_000L
     }
 }

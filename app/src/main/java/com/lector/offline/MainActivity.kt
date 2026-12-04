@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -44,15 +46,23 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -78,6 +88,7 @@ import com.example.ui.theme.LectorOfflineTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
@@ -85,6 +96,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val ttsReadyState = mutableStateOf(false)
     private val ttsUnavailableState = mutableStateOf(false)
     private val activeLocaleLabelState = mutableStateOf("es-ES")
+    private val availableVoicesState = mutableStateOf<List<OfflineVoiceOption>>(emptyList())
+    private val previewCounter = AtomicLong(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,7 +111,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     isTtsReady = ttsReadyState.value,
                     isTtsUnavailable = ttsUnavailableState.value,
                     activeLocaleLabel = activeLocaleLabelState.value,
-                    onTestVoiceClick = { speakTestMessage() }
+                    availableVoices = availableVoicesState.value,
+                    onTestVoiceClick = { speakTestMessage() },
+                    onVoiceSettingsChanged = { applyCurrentVoiceSettings() }
                 )
             }
         }
@@ -107,18 +122,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         val engine = previewTts ?: return
         if (status == TextToSpeech.SUCCESS) {
-            @Suppress("DEPRECATION")
-            val spanishLocale = Locale("es", "ES")
-            val result = engine.setLanguage(spanishLocale)
-            if (result == TextToSpeech.LANG_MISSING_DATA ||
-                result == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                val fallback = Locale.getDefault()
-                engine.setLanguage(fallback)
-                activeLocaleLabelState.value = fallback.toLanguageTag()
-            } else {
-                activeLocaleLabelState.value = spanishLocale.toLanguageTag()
-            }
+            availableVoicesState.value = SpeechHumanizer.getAvailableOfflineSpanishVoices(engine)
+            val settings = NotificationReaderStore.getVoiceSettingsPersisted(applicationContext)
+            activeLocaleLabelState.value = SpeechHumanizer.applyBestVoiceAndProsody(engine, settings)
             ttsReadyState.value = true
             ttsUnavailableState.value = false
         } else {
@@ -127,15 +133,43 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun speakTestMessage() {
+    private fun applyCurrentVoiceSettings() {
+        val engine = previewTts ?: return
         if (!ttsReadyState.value) return
-        val testPhrase = getString(R.string.test_voice_utterance)
-        previewTts?.speak(
-            testPhrase,
-            TextToSpeech.QUEUE_ADD,
-            null,
-            "lector_test_${System.currentTimeMillis()}"
+        val settings = NotificationReaderStore.getVoiceSettingsPersisted(applicationContext)
+        activeLocaleLabelState.value = SpeechHumanizer.applyBestVoiceAndProsody(engine, settings)
+    }
+
+    private fun speakTestMessage() {
+        val engine = previewTts ?: return
+        if (!ttsReadyState.value) return
+        val settings = NotificationReaderStore.getVoiceSettingsPersisted(applicationContext)
+        activeLocaleLabelState.value = SpeechHumanizer.applyBestVoiceAndProsody(engine, settings)
+
+        val segments = SpeechHumanizer.buildNaturalSegments(
+            appName = getString(R.string.test_voice_sample_app),
+            title = getString(R.string.test_voice_sample_title),
+            body = getString(R.string.test_voice_sample_body),
+            naturalPhrasing = settings.naturalPhrasing,
+            isFollowUpFromSameApp = false
         )
+
+        engine.stop()
+        segments.forEach { segment ->
+            val utteranceId = "lector_test_${previewCounter.incrementAndGet()}"
+            when (segment) {
+                is SpeechSegment.Spoken -> {
+                    engine.speak(segment.text, TextToSpeech.QUEUE_ADD, null, utteranceId)
+                }
+                is SpeechSegment.Pause -> {
+                    engine.playSilentUtterance(
+                        segment.durationMillis,
+                        TextToSpeech.QUEUE_ADD,
+                        utteranceId
+                    )
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -151,11 +185,14 @@ fun LectorOfflineScreen(
     isTtsReady: Boolean,
     isTtsUnavailable: Boolean,
     activeLocaleLabel: String,
-    onTestVoiceClick: () -> Unit
+    availableVoices: List<OfflineVoiceOption>,
+    onTestVoiceClick: () -> Unit,
+    onVoiceSettingsChanged: () -> Unit
 ) {
     val context = LocalContext.current
     val isReadingEnabled by NotificationReaderStore.isReadingEnabled.collectAsStateWithLifecycle()
     val isListenerConnected by NotificationReaderStore.isListenerConnected.collectAsStateWithLifecycle()
+    val voiceSettings by NotificationReaderStore.voiceSettings.collectAsStateWithLifecycle()
     val history by NotificationReaderStore.history.collectAsStateWithLifecycle()
 
     var hasNotificationAccess by remember {
@@ -288,6 +325,36 @@ fun LectorOfflineScreen(
                             NotificationReaderStore.setReadingEnabled(context, enabled)
                         },
                         onTestVoiceClick = onTestVoiceClick
+                    )
+                }
+
+                item(key = "naturalness_card") {
+                    VoiceNaturalnessCard(
+                        voiceSettings = voiceSettings,
+                        availableVoices = availableVoices,
+                        onNaturalPhrasingChange = { enabled ->
+                            NotificationReaderStore.setNaturalPhrasing(context, enabled)
+                            onVoiceSettingsChanged()
+                        },
+                        onSpeechRateChange = { rate ->
+                            NotificationReaderStore.setSpeechRate(context, rate)
+                            onVoiceSettingsChanged()
+                        },
+                        onPitchChange = { pitch ->
+                            NotificationReaderStore.setPitch(context, pitch)
+                            onVoiceSettingsChanged()
+                        },
+                        onVoiceSelected = { voiceName ->
+                            NotificationReaderStore.setSelectedVoiceName(context, voiceName)
+                            onVoiceSettingsChanged()
+                        },
+                        onResetDefaults = {
+                            NotificationReaderStore.setSpeechRate(context, VoiceSettings.DEFAULT_SPEECH_RATE)
+                            NotificationReaderStore.setPitch(context, VoiceSettings.DEFAULT_PITCH)
+                            NotificationReaderStore.setNaturalPhrasing(context, true)
+                            NotificationReaderStore.setSelectedVoiceName(context, null)
+                            onVoiceSettingsChanged()
+                        }
                     )
                 }
 
@@ -576,6 +643,214 @@ private fun VoiceControlsCard(
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceNaturalnessCard(
+    voiceSettings: VoiceSettings,
+    availableVoices: List<OfflineVoiceOption>,
+    onNaturalPhrasingChange: (Boolean) -> Unit,
+    onSpeechRateChange: (Float) -> Unit,
+    onPitchChange: (Float) -> Unit,
+    onVoiceSelected: (String?) -> Unit,
+    onResetDefaults: () -> Unit
+) {
+    var voiceMenuExpanded by remember { mutableStateOf(false) }
+
+    val selectedVoiceLabel = remember(voiceSettings.selectedVoiceName, availableVoices) {
+        if (voiceSettings.selectedVoiceName == null) {
+            null
+        } else {
+            availableVoices.firstOrNull { it.name == voiceSettings.selectedVoiceName }?.displayLabel
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.naturalness_card_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                TextButton(
+                    onClick = onResetDefaults,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("reset_voice_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.naturalness_reset_button),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.natural_phrasing_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.natural_phrasing_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = voiceSettings.naturalPhrasing,
+                    onCheckedChange = onNaturalPhrasingChange,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("natural_phrasing_switch")
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.speech_rate_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.2fx", voiceSettings.speechRate),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = voiceSettings.speechRate,
+                    onValueChange = onSpeechRateChange,
+                    valueRange = 0.75f..1.30f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("speech_rate_slider")
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.speech_pitch_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.2f", voiceSettings.pitch),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = voiceSettings.pitch,
+                    onValueChange = onPitchChange,
+                    valueRange = 0.85f..1.15f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("speech_pitch_slider")
+                )
+            }
+
+            if (availableVoices.isNotEmpty()) {
+                ExposedDropdownMenuBox(
+                    expanded = voiceMenuExpanded,
+                    onExpandedChange = { voiceMenuExpanded = !voiceMenuExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedVoiceLabel ?: stringResource(R.string.offline_voice_auto),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.offline_voice_label)) },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                            .testTag("offline_voice_dropdown")
+                    )
+
+                    ExposedDropdownMenu(
+                        expanded = voiceMenuExpanded,
+                        onDismissRequest = { voiceMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.offline_voice_auto)) },
+                            onClick = {
+                                onVoiceSelected(null)
+                                voiceMenuExpanded = false
+                            }
+                        )
+                        availableVoices.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.displayLabel) },
+                                onClick = {
+                                    onVoiceSelected(option.name)
+                                    voiceMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.offline_voice_none),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

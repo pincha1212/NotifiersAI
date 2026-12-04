@@ -2,7 +2,7 @@
     <string name="app_name">Lector Offline</string>
     <string name="service_label">Servicio de lectura de notificaciones</string>
     <string name="offline_badge">100% Sin conexión · Voz nativa</string>
-    <string name="hero_subtitle">Escucha tus notificaciones al instante con el motor TextToSpeech del sistema.</string>
+    <string name="hero_subtitle">Escucha tus notificaciones con entonación natural, pausas reales y cero conexión a internet.</string>
 
     <string name="permission_title_granted">Acceso a notificaciones activo</string>
     <string name="permission_title_denied">Acceso a notificaciones requerido</string>
@@ -19,10 +19,22 @@
     <string name="reading_switch_paused">En pausa: las notificaciones no se leerán en voz alta</string>
 
     <string name="test_voice_button">Probar voz</string>
-    <string name="test_voice_utterance">Hola. Lector Offline está funcionando correctamente sin conexión a internet.</string>
+    <string name="test_voice_sample_app">WhatsApp</string>
+    <string name="test_voice_sample_title">Sofía</string>
+    <string name="test_voice_sample_body">Hola, ¿nos vemos a las cinco min aprox? Te pasé la dirección https://ejemplo.local</string>
     <string name="tts_status_ready">Motor de voz listo (%1$s)</string>
     <string name="tts_status_initializing">Inicializando motor de voz…</string>
     <string name="tts_status_unavailable">Motor de voz no disponible en este dispositivo</string>
+
+    <string name="naturalness_card_title">Naturalidad y tono</string>
+    <string name="naturalness_reset_button">Restablecer</string>
+    <string name="natural_phrasing_title">Fraseo conversacional y pausas</string>
+    <string name="natural_phrasing_desc">Suaviza abreviaturas, omite URLs largas y respira entre la app y el mensaje.</string>
+    <string name="speech_rate_label">Ritmo de lectura</string>
+    <string name="speech_pitch_label">Tono de voz</string>
+    <string name="offline_voice_label">Voz local sin conexión</string>
+    <string name="offline_voice_auto">Automática (mayor calidad offline)</string>
+    <string name="offline_voice_none">Usando voz predeterminada del idioma</string>
 
     <string name="history_section_title">Últimas 10 notificaciones leídas</string>
     <string name="history_count_format">%1$d / 10</string>
