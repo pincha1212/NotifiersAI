@@ -1,0 +1,6 @@
+{
+  "name": "Lector Offline",
+  "description": "Lector de notificaciones en voz alta 100% offline mediante TextToSpeech nativo de Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

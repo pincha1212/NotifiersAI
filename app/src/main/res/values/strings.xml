@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Lector Offline</string>
+    <string name="service_label">Servicio de lectura de notificaciones</string>
+    <string name="offline_badge">100% Sin conexión · Voz nativa</string>
+    <string name="hero_subtitle">Escucha tus notificaciones al instante con el motor TextToSpeech del sistema.</string>
+
+    <string name="permission_title_granted">Acceso a notificaciones activo</string>
+    <string name="permission_title_denied">Acceso a notificaciones requerido</string>
+    <string name="permission_desc_granted">El servicio tiene permiso para leer las notificaciones entrantes en segundo plano.</string>
+    <string name="permission_desc_denied">Habilita Lector Offline en los ajustes del sistema para interceptar y leer tus avisos.</string>
+    <string name="permission_button_grant">Activar permiso</string>
+    <string name="permission_button_manage">Ajustes de permiso</string>
+
+    <string name="service_connected_badge">Servicio conectado</string>
+    <string name="service_disconnected_badge">Esperando enlace</string>
+
+    <string name="reading_switch_title">Lectura automática en voz alta</string>
+    <string name="reading_switch_active">Activa: los nuevos avisos se encolan y leen en orden</string>
+    <string name="reading_switch_paused">En pausa: las notificaciones no se leerán en voz alta</string>
+
+    <string name="test_voice_button">Probar voz</string>
+    <string name="test_voice_utterance">Hola. Lector Offline está funcionando correctamente sin conexión a internet.</string>
+    <string name="tts_status_ready">Motor de voz listo (%1$s)</string>
+    <string name="tts_status_initializing">Inicializando motor de voz…</string>
+    <string name="tts_status_unavailable">Motor de voz no disponible en este dispositivo</string>
+
+    <string name="history_section_title">Últimas 10 notificaciones leídas</string>
+    <string name="history_count_format">%1$d / 10</string>
+    <string name="history_clear_cd">Limpiar historial</string>
+    <string name="history_empty_title">Aún no se han leído notificaciones</string>
+    <string name="history_empty_desc">Cuando recibas una notificación con el permiso y la lectura activados, aparecerá aquí.</string>
+
+    <string name="cd_app_logo">Icono de Lector Offline</string>
+    <string name="cd_permission_icon">Estado de permiso de notificaciones</string>
+    <string name="cd_test_voice">Probar síntesis de voz</string>
+    <string name="cd_empty_history">Sin notificaciones recientes</string>
+</resources>
